@@ -72,6 +72,13 @@ target_link_libraries(family_ledger PRIVATE
 if(WIN32)
     target_link_libraries(family_ledger PRIVATE ws2_32)
 endif()
+
+# Embed UTF-8 active-code-page manifest so fopen / std::filesystem work with
+# Traditional Chinese paths on Windows zh-TW (otherwise narrow strings are
+# interpreted as Big5 and miniz/sqlite fail on non-ASCII filenames).
+if(MSVC)
+    target_sources(family_ledger PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app.manifest)
+endif()
 if(UNIX)
     target_link_libraries(family_ledger PRIVATE pthread)
 endif()

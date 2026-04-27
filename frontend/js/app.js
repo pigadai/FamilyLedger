@@ -38,8 +38,9 @@ const state = {
 // ── Navigation ────────────────────────────────────────────────────────────────
 
 function navigate(view) {
-  // Block navigation away from settings if no config is loaded.
-  if (!state.config && view !== 'settings') view = 'settings';
+  // Block navigation away from settings until config + excel_path are both set.
+  const ready = state.config && state.config.excel_path;
+  if (!ready && view !== 'settings') view = 'settings';
 
   state.currentView = view;
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
@@ -65,26 +66,40 @@ document.getElementById('goto-settings-btn').addEventListener('click', () => nav
 // ── Config UI lock-state ──────────────────────────────────────────────────────
 
 function updateConfigUiState() {
-  const loaded = state.config != null;
+  const loaded   = state.config != null;
+  const hasPath  = loaded && !!state.config.excel_path;
+  const ready    = loaded && hasPath;
 
-  // Sidebar nav: disable everything except Settings
+  // Sidebar nav: only Settings is clickable until a config + excel_path are set.
   document.querySelectorAll('.nav-btn').forEach(btn => {
-    if (btn.dataset.view !== 'settings') btn.classList.toggle('disabled', !loaded);
+    if (btn.dataset.view !== 'settings') btn.classList.toggle('disabled', !ready);
   });
 
-  // Family name in logo
+  // Family name in logo (editable only when a config is loaded)
   const fnEl = document.getElementById('family-name');
-  fnEl.textContent = loaded ? state.config.family_name : '家庭記帳';
+  fnEl.textContent     = loaded ? state.config.family_name : '家庭記帳';
   fnEl.contentEditable = loaded ? 'true' : 'false';
 
   // Sidebar footer
   const footer = document.getElementById('config-footer');
   footer.textContent = loaded ? `設定檔：${state.config.name}` : '尚未載入設定檔';
 
-  // Overlay (hide on settings even when no config)
-  const showOverlay = !loaded && state.currentView !== 'settings';
-  document.getElementById('no-config-overlay').style.display =
-    showOverlay ? 'flex' : 'none';
+  // Overlay
+  const overlay = document.getElementById('no-config-overlay');
+  const title   = document.getElementById('overlay-title');
+  const desc    = document.getElementById('overlay-desc');
+  if (!ready && state.currentView !== 'settings') {
+    if (!loaded) {
+      title.textContent = '尚未建立設定檔';
+      desc.textContent  = '請先到「設定」頁面新增或開啟設定檔，才能開始記帳。';
+    } else {
+      title.textContent = '尚未設定 Excel 匯出路徑';
+      desc.textContent  = '此家庭尚未設定 Excel 匯出路徑，請先到「設定」頁面填寫後才能使用其他功能。';
+    }
+    overlay.style.display = 'flex';
+  } else {
+    overlay.style.display = 'none';
+  }
 }
 
 // ── Family-name inline editor ─────────────────────────────────────────────────
@@ -495,12 +510,14 @@ async function initAfterConfigChange() {
 
 async function init() {
   await loadConfig();
-  if (state.config) {
+  const ready = state.config && state.config.excel_path;
+  if (ready) {
     await loadAll();
     refreshFilterMember();
     refreshAddForm();
     navigate('dashboard');
   } else {
+    if (state.config) await loadAll();  // so settings page can pre-fill
     navigate('settings');
   }
 }

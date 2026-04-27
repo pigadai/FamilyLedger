@@ -30,11 +30,12 @@ bool ConfigManager::isValidName(const std::string& name) {
 }
 
 fs::path ConfigManager::configPathFor(const std::string& name) const {
-    return configsDir_ / (name + ".json");
+    // fs::u8path so Traditional Chinese names round-trip correctly on Windows.
+    return configsDir_ / fs::u8path(name + ".json");
 }
 
 fs::path ConfigManager::dbPathFor(const std::string& name) const {
-    return configsDir_ / (name + ".db");
+    return configsDir_ / fs::u8path(name + ".db");
 }
 
 fs::path ConfigManager::dbPath() const {
@@ -131,7 +132,7 @@ std::vector<std::string> ConfigManager::listConfigs() {
     if (!fs::exists(configsDir_)) return out;
     for (auto& entry : fs::directory_iterator(configsDir_)) {
         if (entry.is_regular_file() && entry.path().extension() == ".json")
-            out.push_back(entry.path().stem().string());
+            out.push_back(entry.path().stem().u8string());
     }
     std::sort(out.begin(), out.end());
     return out;

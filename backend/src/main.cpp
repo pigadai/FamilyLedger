@@ -1,10 +1,13 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cctype>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <regex>
 #include "config_manager.h"
 #include "database.h"
 #include "excel_writer.h"
@@ -50,6 +53,36 @@ int main(int argc, char* argv[]) {
 
     ConfigManager config(configsDir, lastConfigFile);
     std::unique_ptr<Database> db;
+
+    // Path of the on-disk monthly Excel file: {excel_path}/{YYYY}/{family}_{YYYY-MM}.xlsx
+    auto monthlyExcelPath = [&](const std::string& month) -> fs::path {
+        const auto& c = config.current();
+        if (c.excel_path.empty() || month.size() < 7) return {};
+        std::string year = month.substr(0, 4);
+        std::string family = c.family_name.empty() ? "FamilyLedger" : c.family_name;
+        return fs::u8path(c.excel_path) / fs::u8path(year)
+             / fs::u8path(family + "_" + month + ".xlsx");
+    };
+
+    // Re-generate the monthly Excel from current DB state. No-op when no
+    // excel_path is configured.
+    auto updateMonthlyExcel = [&](const std::string& month) {
+        if (!config.isLoaded() || !db) return;
+        if (config.current().excel_path.empty() || month.size() < 7) return;
+        try {
+            fs::path filePath = monthlyExcelPath(month);
+            fs::create_directories(filePath.parent_path());
+
+            auto txns    = db->getTransactions(month);
+            auto summary = db->getMonthlySummary(month);
+
+            ExcelWriter writer;
+            writer.exportToFile(txns, summary, month, filePath.string());
+        } catch (const std::exception& e) {
+            std::cerr << "updateMonthlyExcel(" << month << ") failed: "
+                      << e.what() << "\n";
+        }
+    };
 
     // Snapshot DB state (members + categories) into the in-memory config and
     // persist to JSON. Called whenever members/categories change.
@@ -278,6 +311,8 @@ int main(int argc, char* argv[]) {
 
             int id = db->addTransaction(member_id, category_id, type, amount, note, date);
             if (id <= 0) { sendError(res, "新增失敗，請確認成員與分類是否存在"); return; }
+            // Real-time write to the monthly Excel.
+            updateMonthlyExcel(date.substr(0, 7));
             sendJson(res, {{"id", id}}, 201);
         } catch (const std::exception& e) { sendError(res, e.what()); }
     });
@@ -285,9 +320,12 @@ int main(int argc, char* argv[]) {
     svr.Delete(R"(/api/transactions/(\d+))", [&](const httplib::Request& req, httplib::Response& res) {
         if (!requireConfig(res)) return;
         int id = std::stoi(req.matches[1]);
+        // Capture the month before delete so we know which Excel to refresh.
+        std::string month = db->getTransactionMonth(id);
         if (!db->deleteTransaction(id)) {
             sendError(res, "找不到交易記錄", 404); return;
         }
+        if (!month.empty()) updateMonthlyExcel(month);
         sendJson(res, {{"success", true}});
     });
 
@@ -299,41 +337,69 @@ int main(int argc, char* argv[]) {
     });
 
     // ── Export ────────────────────────────────────────────────────────────────
+    // Returns the on-disk monthly xlsx (regenerated first to guarantee freshness).
     svr.Get("/api/export", [&](const httplib::Request& req, httplib::Response& res) {
         if (!requireConfig(res)) return;
+        if (config.current().excel_path.empty()) {
+            sendError(res, "尚未設定 Excel 匯出路徑", 409); return;
+        }
         std::string month = req.has_param("month") ? req.get_param_value("month") : currentMonth();
-        auto txns    = db->getTransactions(month);
-        auto summary = db->getMonthlySummary(month);
+        updateMonthlyExcel(month);
 
-        std::string filename = "family_ledger_" + month + ".xlsx";
-        fs::path tmpPath = dataDir / filename;
-
-        ExcelWriter writer;
-        writer.exportToFile(txns, summary, month, tmpPath.string());
-
-        // If the user configured an excel_path, copy a permanent copy there.
-        const std::string& excelDir = config.current().excel_path;
-        if (!excelDir.empty()) {
-            try {
-                fs::path target = fs::path(excelDir);
-                fs::create_directories(target);
-                fs::copy_file(tmpPath, target / filename,
-                              fs::copy_options::overwrite_existing);
-            } catch (const std::exception& e) {
-                std::cerr << "Failed to copy to excel_path: " << e.what() << "\n";
-            }
+        fs::path filePath = monthlyExcelPath(month);
+        if (!fs::exists(filePath)) {
+            sendError(res, "Excel 檔案不存在", 404); return;
         }
 
-        std::ifstream f(tmpPath, std::ios::binary);
+        std::ifstream f(filePath, std::ios::binary);
         std::string content((std::istreambuf_iterator<char>(f)),
                              std::istreambuf_iterator<char>());
-        f.close();
-        fs::remove(tmpPath);
 
+        std::string filename = filePath.filename().u8string();
         res.set_header("Content-Disposition",
                        "attachment; filename=\"" + filename + "\"");
         res.set_content(content,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    });
+
+    // ── List on-disk Excel files (yearly folders + monthly xlsx) ──────────────
+    svr.Get("/api/excel/files", [&](const httplib::Request&, httplib::Response& res) {
+        if (!requireConfig(res)) return;
+        json arr = json::array();
+        const auto& excelDir = config.current().excel_path;
+        if (excelDir.empty()) { sendJson(res, arr); return; }
+
+        try {
+            fs::path base = fs::u8path(excelDir);
+            if (!fs::exists(base)) { sendJson(res, arr); return; }
+
+            std::regex monthPattern(R"(_(\d{4})-(\d{2})\.xlsx$)");
+            for (auto& yearEntry : fs::directory_iterator(base)) {
+                if (!yearEntry.is_directory()) continue;
+                std::string year = yearEntry.path().filename().u8string();
+                if (year.size() != 4 ||
+                    !std::all_of(year.begin(), year.end(),
+                                 [](unsigned char c){ return std::isdigit(c); }))
+                    continue;
+
+                for (auto& fileEntry : fs::directory_iterator(yearEntry.path())) {
+                    if (!fileEntry.is_regular_file()) continue;
+                    if (fileEntry.path().extension() != ".xlsx") continue;
+                    std::string fname = fileEntry.path().filename().u8string();
+                    std::smatch m;
+                    if (!std::regex_search(fname, m, monthPattern)) continue;
+                    arr.push_back({
+                        {"year",  m[1].str()},
+                        {"month", m[1].str() + "-" + m[2].str()},
+                        {"name",  fname},
+                        {"path",  fileEntry.path().u8string()}
+                    });
+                }
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "/api/excel/files error: " << e.what() << "\n";
+        }
+        sendJson(res, arr);
     });
 
     std::cout << "Family Ledger server running at http://localhost:" << port << "\n";

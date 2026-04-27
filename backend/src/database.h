@@ -44,6 +44,8 @@ public:
 
     // Transactions
     std::vector<Transaction> getTransactions(const std::string& month = "");
+    // Returns the YYYY-MM of a single transaction, or "" if not found.
+    std::string getTransactionMonth(int id);
     int  addTransaction(int member_id, int category_id, const std::string& type,
                         double amount, const std::string& note, const std::string& date);
     bool deleteTransaction(int id);

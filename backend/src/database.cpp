@@ -197,6 +197,21 @@ std::vector<Transaction> Database::getTransactions(const std::string& month) {
     return result;
 }
 
+std::string Database::getTransactionMonth(int id) {
+    sqlite3_stmt* stmt;
+    std::string month;
+    const char* sql = "SELECT strftime('%Y-%m', date) FROM transactions WHERE id = ?";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, id);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            auto txt = sqlite3_column_text(stmt, 0);
+            if (txt) month = reinterpret_cast<const char*>(txt);
+        }
+        sqlite3_finalize(stmt);
+    }
+    return month;
+}
+
 int Database::addTransaction(int member_id, int category_id, const std::string& type,
                               double amount, const std::string& note, const std::string& date) {
     sqlite3_stmt* stmt;
