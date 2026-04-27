@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>家庭記帳</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="logo">
+      <span class="logo-icon">💰</span>
+      <span id="family-name"
+            contenteditable="false"
+            spellcheck="false"
+            title="點擊編輯家庭名稱">家庭記帳</span>
+    </div>
+    <nav>
+      <button class="nav-btn active" data-view="dashboard">📊 總覽</button>
+      <button class="nav-btn" data-view="add">➕ 新增記帳</button>
+      <button class="nav-btn" data-view="transactions">📋 交易記錄</button>
+      <button class="nav-btn" data-view="members">👥 成員管理</button>
+      <button class="nav-btn" data-view="categories">🏷️ 分類管理</button>
+      <button class="nav-btn" data-view="settings">⚙️ 設定</button>
+    </nav>
+    <div class="sidebar-footer" id="config-footer"></div>
+  </aside>
+
+  <main class="content">
+    <!-- Dashboard -->
+    <section id="view-dashboard" class="view active">
+      <div class="view-header">
+        <h1>月份總覽</h1>
+        <div class="month-nav">
+          <button id="prev-month">&#8249;</button>
+          <span id="current-month-label"></span>
+          <button id="next-month">&#8250;</button>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card income">
+          <div class="card-label">總收入</div>
+          <div class="card-value" id="total-income">$0</div>
+        </div>
+        <div class="card expense">
+          <div class="card-label">總支出</div>
+          <div class="card-value" id="total-expense">$0</div>
+        </div>
+        <div class="card surplus">
+          <div class="card-label">月盈餘</div>
+          <div class="card-value" id="total-surplus">$0</div>
+        </div>
+      </div>
+      <div class="dashboard-grid">
+        <div class="panel">
+          <h2>支出分類排行</h2>
+          <div id="expense-breakdown"></div>
+        </div>
+        <div class="panel">
+          <h2>成員收支</h2>
+          <div id="member-breakdown"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Add Transaction -->
+    <section id="view-add" class="view">
+      <div class="view-header"><h1>新增記帳</h1></div>
+      <div class="form-card">
+        <div class="type-toggle">
+          <button class="toggle-btn active" data-type="expense">支出</button>
+          <button class="toggle-btn" data-type="income">收入</button>
+        </div>
+        <div class="form-group">
+          <label>日期</label>
+          <input type="date" id="txn-date"/>
+        </div>
+        <div class="form-group">
+          <label>成員</label>
+          <select id="txn-member"><option value="">-- 選擇成員 --</option></select>
+        </div>
+        <div class="form-group">
+          <label>分類</label>
+          <select id="txn-category"><option value="">-- 選擇分類 --</option></select>
+        </div>
+        <div class="form-group">
+          <label>金額</label>
+          <input type="number" id="txn-amount" placeholder="0" min="1"/>
+        </div>
+        <div class="form-group">
+          <label>備註</label>
+          <input type="text" id="txn-note" placeholder="（選填）"/>
+        </div>
+        <button class="btn-primary btn-full" id="submit-txn">新增</button>
+        <div id="add-msg" class="msg"></div>
+      </div>
+    </section>
+
+    <!-- Transactions -->
+    <section id="view-transactions" class="view">
+      <div class="view-header">
+        <h1>交易記錄</h1>
+        <div class="filter-bar">
+          <input type="month" id="filter-month"/>
+          <select id="filter-type">
+            <option value="">全部</option>
+            <option value="expense">支出</option>
+            <option value="income">收入</option>
+          </select>
+          <select id="filter-member"><option value="">全部成員</option></select>
+          <button class="btn-outline" id="export-btn">匯出 Excel</button>
+        </div>
+      </div>
+      <table class="txn-table">
+        <thead>
+          <tr>
+            <th>日期</th><th>成員</th><th>類型</th>
+            <th>分類</th><th>金額</th><th>備註</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="txn-tbody"></tbody>
+      </table>
+      <div id="txn-empty" class="empty-state" style="display:none">尚無交易記錄</div>
+    </section>
+
+    <!-- Members -->
+    <section id="view-members" class="view">
+      <div class="view-header"><h1>成員管理</h1></div>
+      <div class="form-card">
+        <div class="form-group inline">
+          <input type="text" id="new-member-name" placeholder="成員姓名"/>
+          <button class="btn-primary" id="add-member-btn">新增成員</button>
+        </div>
+        <div id="add-member-msg" class="msg"></div>
+      </div>
+      <div id="members-list" class="tag-list"></div>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view">
+      <div class="view-header"><h1>設定</h1></div>
+
+      <div class="form-card">
+        <h2 class="card-title">目前設定檔</h2>
+        <div id="current-config-info" class="config-info">尚未載入設定檔</div>
+      </div>
+
+      <div class="form-card">
+        <h2 class="card-title">開啟現有設定檔</h2>
+        <div class="form-group inline">
+          <select id="config-select"></select>
+          <button class="btn-primary" id="load-config-btn">開啟</button>
+        </div>
+        <div id="load-config-msg" class="msg"></div>
+      </div>
+
+      <div class="form-card">
+        <h2 class="card-title">新增設定檔</h2>
+        <div class="form-group inline">
+          <input type="text" id="new-config-name" placeholder="設定檔名稱（例如：smith_family）"/>
+          <button class="btn-primary" id="create-config-btn">建立</button>
+        </div>
+        <div id="create-config-msg" class="msg"></div>
+      </div>
+
+      <div class="form-card" id="config-edit-card">
+        <h2 class="card-title">設定內容</h2>
+        <div class="form-group">
+          <label>家庭名稱</label>
+          <input type="text" id="edit-family-name" placeholder="家庭記帳"/>
+        </div>
+        <div class="form-group">
+          <label>Excel 匯出路徑</label>
+          <input type="text" id="edit-excel-path"
+                 placeholder="例如 D:\Documents\FamilyLedger"/>
+          <small class="hint">每月匯出時，xlsx 也會額外存放到這個資料夾</small>
+        </div>
+        <button class="btn-primary" id="save-settings-btn">儲存設定</button>
+        <div id="save-settings-msg" class="msg"></div>
+      </div>
+    </section>
+
+    <!-- Categories -->
+    <section id="view-categories" class="view">
+      <div class="view-header"><h1>分類管理</h1></div>
+      <div class="form-card">
+        <div class="form-group inline">
+          <input type="text" id="new-cat-name" placeholder="分類名稱"/>
+          <select id="new-cat-type">
+            <option value="expense">支出</option>
+            <option value="income">收入</option>
+          </select>
+          <button class="btn-primary" id="add-cat-btn">新增分類</button>
+        </div>
+        <div id="add-cat-msg" class="msg"></div>
+      </div>
+      <div class="cat-panels">
+        <div class="panel">
+          <h2>支出分類</h2>
+          <div id="expense-cats" class="tag-list"></div>
+        </div>
+        <div class="panel">
+          <h2>收入分類</h2>
+          <div id="income-cats" class="tag-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="no-config-overlay" class="overlay" style="display:none">
+    <div class="overlay-card">
+      <div class="overlay-icon">⚙️</div>
+      <h2>尚未建立設定檔</h2>
+      <p>請先到「設定」頁面新增或開啟設定檔，才能開始記帳。</p>
+      <button class="btn-primary" id="goto-settings-btn">前往設定</button>
+    </div>
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

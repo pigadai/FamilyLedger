@@ -1,0 +1,26 @@
+# Build output
+backend/build/
+*.exe
+*.obj
+*.lib
+*.pdb
+
+# Build / debug logs
+backend/BuildLog.txt
+*.log
+
+# Runtime data (per-user family databases & configs)
+data/
+**/data/
+
+# Claude Code local settings (machine-specific permissions)
+.claude/settings.local.json
+
+# IDE
+.vs/
+.vscode/
+*.user
+
+# OS
+Thumbs.db
+.DS_Store
