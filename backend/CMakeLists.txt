@@ -57,7 +57,9 @@ add_executable(family_ledger
     src/main.cpp
     src/database.cpp
     src/excel_writer.cpp
+    src/excel_reader.cpp
     src/config_manager.cpp
+    src/dialogs.cpp
 )
 
 target_include_directories(family_ledger PRIVATE src)

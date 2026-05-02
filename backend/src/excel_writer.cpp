@@ -152,10 +152,10 @@ std::string ExcelWriter::buildSheet1(const std::vector<Transaction>& txns) {
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetData>)";
 
-    // Header row
+    // Header row — 7 columns now.
     ss << "\n    <row r=\"1\">";
-    const char* headers[] = {"日期","成員","類型","分類","金額","備註"};
-    for (int c = 1; c <= 6; c++)
+    const char* headers[] = {"日期","成員","類型","分類","子分類","金額","備註"};
+    for (int c = 1; c <= 7; c++)
         ss << strCell(c, 1, headers[c-1], 1);
     ss << "</row>";
 
@@ -166,8 +166,9 @@ std::string ExcelWriter::buildSheet1(const std::vector<Transaction>& txns) {
         ss << strCell(2, row, xmlEscape(t.member_name));
         ss << strCell(3, row, t.type == "income" ? "收入" : "支出");
         ss << strCell(4, row, xmlEscape(t.category_name));
-        ss << numCell(5, row, t.amount);
-        ss << strCell(6, row, xmlEscape(t.note));
+        ss << strCell(5, row, xmlEscape(t.subcategory_name));
+        ss << numCell(6, row, t.amount);
+        ss << strCell(7, row, xmlEscape(t.note));
         ss << "</row>";
         row++;
     }

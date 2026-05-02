@@ -1,0 +1,47 @@
+1. 核心邏輯需求
+週期性任務定義： 每筆交易（Transaction）需新增以下欄位：
+
+is_recurring (bool)
+
+frequency (enum: Weekly, Monthly, Yearly, Custom)
+
+interval_days (int, 用於 Custom 頻率)
+
+last_processed_date (ISO 8601 string, 記錄上次寫入 Excel 的時間)
+
+自動補帳機制： 當程式啟動或在背景執行時，需比對「當前日期」與 last_processed_date。若兩者差距大於週期設定，應自動計算期間內所有「應發生但未發生」的交易。
+
+Excel 跨檔處理： * 若週期小於一個月（如 Weekly），需判斷該交易是否落在同一個月份的 Excel 目錄下。
+
+若跨月（例如從 1/28 每週一次，下一筆在 2/4），程式必須有能力開啟或創建對應月份的 Excel 檔案進行寫入。
+
+2. 演算法實作建議
+日期運算： 請使用 <chrono> 或推薦的日期庫（如 date.h）來計算時間差。
+
+寫入判斷： ```cpp
+// 邏輯虛擬碼參考
+while (next_due_date(last_processed) <= current_date) {
+write_to_excel(transaction, next_due_date);
+last_processed = next_due_date;
+update_config_json(transaction_id, last_processed);
+}
+
+Excel 整合： 確保調用現有的 Excel 寫入函式時，會根據 next_due_date 動態切換目標檔案路徑（由設定檔中的 Excel 目錄決定）。
+
+3. 具體任務清單
+修改資料結構： 在交易類別（Class/Struct）中加入週期性相關屬性。
+
+實作日期計算器： 根據 frequency 計算下一個執行日期。
+
+實作掃描器（Scanner）： 啟動時掃描所有 is_recurring == true 的項目，並執行補帳。
+
+更新設定檔： 每次寫入 Excel 後，務必更新 config.json 中的 last_processed_date，防止重複寫入。
+
+日誌記錄： 記錄自動生成的交易，以便調試。
+
+4. 檔案範圍
+請檢查並修改處理資料持久化的 .cpp 與 .h 檔案。
+
+修改負責 Excel 導出的模組。
+
+修改讀取 config.json 的解析邏輯。

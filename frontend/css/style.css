@@ -170,7 +170,7 @@ body {
 .panel h2 { font-size: 1rem; margin-bottom: 14px; color: var(--muted); }
 
 /* ── Breakdown bars ─────────────────────────────────────── */
-.breakdown-row { margin-bottom: 10px; }
+.breakdown-row { margin-bottom: 12px; }
 .breakdown-label {
   display: flex;
   justify-content: space-between;
@@ -181,6 +181,44 @@ body {
 .bar-fill  { height: 100%; border-radius: 4px; transition: width .4s; }
 .bar-expense { background: var(--red); }
 .bar-income  { background: var(--green); }
+
+.sub-toggle {
+  margin-top: 6px;
+  padding: 2px 6px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: .75rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+}
+.sub-toggle:hover { background: var(--bg); color: var(--text); }
+.sub-toggle .chevron {
+  display: inline-block;
+  transition: transform .15s;
+  font-size: .85em;
+}
+.sub-toggle.open .chevron { transform: rotate(90deg); }
+.sub-toggle-label { opacity: .9; }
+
+.sub-breakdown {
+  margin-top: 6px;
+  padding-left: 16px;
+  border-left: 2px solid var(--border);
+}
+.sub-breakdown[hidden] { display: none; }
+.sub-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: .76rem;
+  color: var(--muted);
+  padding: 2px 0;
+}
+.sub-name  { opacity: .9; }
+.sub-meta  { font-variant-numeric: tabular-nums; }
 
 /* ── Member breakdown table ─────────────────────────────── */
 .member-row {
@@ -328,6 +366,37 @@ body {
 .txn-table tr:last-child td { border-bottom: none; }
 .txn-table tr:hover td { background: #f8fafc; }
 
+.cell.editable {
+  cursor: pointer;
+  position: relative;
+}
+.cell.editable:hover:not(.editing) {
+  background: #eff6ff;
+  box-shadow: inset 0 0 0 1px #bfdbfe;
+}
+.cell.editing {
+  padding: 4px 6px !important;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.cell.editing input,
+.cell.editing select {
+  width: 100%;
+  border: none;
+  outline: none;
+  font: inherit;
+  background: transparent;
+  padding: 4px 0;
+}
+.note-cell { color: var(--muted); }
+.recur-badge {
+  font-size: .85em;
+  margin-right: 2px;
+  opacity: .75;
+  cursor: help;
+}
+.muted-placeholder { color: var(--muted); opacity: .6; }
+
 .badge {
   display: inline-block;
   padding: 2px 8px;
@@ -385,6 +454,75 @@ body {
   margin-top: 8px;
 }
 
+/* ── Add transaction layout (form + calculator) ─────────── */
+.add-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) auto;
+  gap: 24px;
+  align-items: start;
+}
+
+.calc-panel {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 16px;
+  width: 280px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.06);
+  position: sticky;
+  top: 24px;
+}
+.calc-display {
+  background: #0f172a;
+  color: #fff;
+  border-radius: 8px;
+  padding: 12px 14px;
+  text-align: right;
+  margin-bottom: 12px;
+  min-height: 64px;
+  font-variant-numeric: tabular-nums;
+}
+.calc-expr {
+  font-size: .85rem;
+  color: rgba(255,255,255,.6);
+  min-height: 1.1em;
+  word-break: break-all;
+}
+.calc-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+.calc-keys {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.calc-key {
+  height: 44px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 8px;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background .1s;
+}
+.calc-key:hover  { background: var(--bg); }
+.calc-key:active { background: #e2e8f0; }
+.calc-fn   { background: #f1f5f9; color: var(--muted); }
+.calc-op   { background: #fff7ed; color: #c2410c; font-weight: 600; }
+.calc-eq   {
+  grid-row: span 2;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+}
+.calc-eq:hover  { background: #1d4ed8; }
+.calc-zero { grid-column: span 2; }
+
+@media (max-width: 900px) {
+  .add-layout { grid-template-columns: 1fr; }
+  .calc-panel { width: 100%; position: static; }
+}
+
 /* ── Settings ───────────────────────────────────────────── */
 .card-title {
   font-size: 1rem;
@@ -404,6 +542,78 @@ body {
   font-size: .78rem;
   color: var(--muted);
 }
+
+/* ── Dashboard period selector ─────────────────────────── */
+.period-controls {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.period-toggle {
+  display: flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.period-btn {
+  padding: 6px 14px;
+  background: none;
+  border: none;
+  font-size: .9rem;
+  cursor: pointer;
+  color: var(--muted);
+  border-right: 1px solid var(--border);
+}
+.period-btn:last-child { border-right: none; }
+.period-btn:hover { background: var(--bg); }
+.period-btn.active {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* ── Recurring transaction switch ──────────────────────── */
+.recurring-group { padding-top: 4px; }
+.switch-label {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  font-size: .9rem;
+  color: var(--text);
+  cursor: pointer;
+}
+.switch-label input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+.recurring-options {
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.recurring-options .form-group:last-of-type { margin-bottom: 8px; }
+.hint-inline {
+  font-size: .75rem;
+  color: var(--muted);
+  font-weight: normal;
+}
+
+/* ── Recurring list ───────────────────────────────────── */
+#recurring-list { display: flex; flex-direction: column; gap: 12px; }
+.recurring-row {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 1px 4px rgba(0,0,0,.06);
+  gap: 12px;
+}
+.recurring-meta { font-size: .85rem; color: var(--muted); margin-top: 4px; }
 
 /* ── No-config overlay ─────────────────────────────────── */
 .overlay {

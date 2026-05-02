@@ -7,6 +7,61 @@ function fmt(n) {
 }
 function today()        { return new Date().toISOString().slice(0, 10); }
 function currentMonth() { return new Date().toISOString().slice(0, 7); }
+function currentYear()  { return String(new Date().getFullYear()); }
+
+function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+function fmtDate(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+// Monday as start of week.
+function startOfWeek(date) {
+  const d = new Date(date);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return fmtDate(d);
+}
+
+function periodRange(period, anchor) {
+  if (period === 'month') {
+    const [y, m] = anchor.split('-').map(Number);
+    const last = new Date(y, m, 0);
+    return {
+      from: anchor + '-01',
+      to:   fmtDate(last),
+      label: `${y} 年 ${m} 月`,
+    };
+  }
+  if (period === 'year') {
+    return { from: anchor + '-01-01', to: anchor + '-12-31', label: `${anchor} 年` };
+  }
+  // week
+  const start = new Date(anchor);
+  const end   = new Date(anchor);
+  end.setDate(end.getDate() + 6);
+  return { from: fmtDate(start), to: fmtDate(end), label: `${fmtDate(start)} 至 ${fmtDate(end)}` };
+}
+
+function shiftAnchor(period, anchor, delta) {
+  if (period === 'month') {
+    const d = new Date(anchor + '-01');
+    d.setMonth(d.getMonth() + delta);
+    return d.toISOString().slice(0, 7);
+  }
+  if (period === 'year') {
+    return String(parseInt(anchor) + delta);
+  }
+  const d = new Date(anchor);
+  d.setDate(d.getDate() + delta * 7);
+  return fmtDate(d);
+}
+
+function defaultAnchor(period) {
+  if (period === 'month') return currentMonth();
+  if (period === 'year')  return currentYear();
+  return startOfWeek(new Date());
+}
 
 async function apiFetch(path, options = {}) {
   const res  = await fetch(API + path, options);
@@ -26,13 +81,16 @@ function showMsg(id, text, isError = false) {
 // ── State ─────────────────────────────────────────────────────────────────────
 
 const state = {
-  config: null,                   // { name, family_name, excel_path } | null
-  dashboardMonth: currentMonth(),
+  config: null,                       // { name, path, family_name, excel_path } | null
+  dashboardPeriod: 'month',           // 'week' | 'month' | 'year'
+  dashboardAnchor: currentMonth(),    // shape depends on period
   members: [],
   expenseCategories: [],
   incomeCategories: [],
+  subcategories: [],                  // [{id, category_id, name}]
   selectedType: 'expense',
   currentView: 'dashboard',
+  recurring: [],
 };
 
 // ── Navigation ────────────────────────────────────────────────────────────────
@@ -53,6 +111,7 @@ function navigate(view) {
   if (view === 'members')      renderMembers();
   if (view === 'categories')   renderCategories();
   if (view === 'add')          refreshAddForm();
+  if (view === 'recurring')    loadRecurring();
   if (view === 'settings')     loadSettingsView();
 
   updateConfigUiState();
@@ -137,6 +196,7 @@ async function loadConfig() {
   const data = await apiFetch('/api/config');
   state.config = data.loaded ? {
     name:        data.name,
+    path:        data.path,
     family_name: data.family_name,
     excel_path:  data.excel_path,
   } : null;
@@ -147,26 +207,32 @@ async function loadAll() {
     state.members = [];
     state.expenseCategories = [];
     state.incomeCategories  = [];
+    state.subcategories     = [];
     return;
   }
-  const [members, cats] = await Promise.all([
+  const [members, cats, subs] = await Promise.all([
     apiFetch('/api/members'),
     apiFetch('/api/categories'),
+    apiFetch('/api/subcategories'),
   ]);
   state.members = members;
   state.expenseCategories = cats.filter(c => c.type === 'expense');
   state.incomeCategories  = cats.filter(c => c.type === 'income');
+  state.subcategories     = subs;
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 async function loadDashboard() {
   if (!state.config) return;
-  const month   = state.dashboardMonth;
-  const summary = await apiFetch('/api/summary?month=' + month);
+  const r = periodRange(state.dashboardPeriod, state.dashboardAnchor);
+  const summary = await apiFetch(`/api/summary?from=${r.from}&to=${r.to}`);
 
-  document.getElementById('current-month-label').textContent =
-    month.replace('-', ' 年 ') + ' 月';
+  document.getElementById('current-month-label').textContent = r.label;
+  document.getElementById('dashboard-title').textContent =
+    state.dashboardPeriod === 'week'  ? '週總覽' :
+    state.dashboardPeriod === 'year'  ? '年總覽' : '月份總覽';
+
   document.getElementById('total-income').textContent  = fmt(summary.total_income);
   document.getElementById('total-expense').textContent = fmt(summary.total_expense);
   const surplusEl = document.getElementById('total-surplus');
@@ -178,19 +244,70 @@ async function loadDashboard() {
 }
 
 function renderExpenseBreakdown(items) {
-  const expItems = items.filter(i => i.type === 'expense');
-  const max = expItems.reduce((m, i) => Math.max(m, i.amount), 0) || 1;
-  const el  = document.getElementById('expense-breakdown');
-  if (expItems.length === 0) { el.innerHTML = '<p style="color:var(--muted);font-size:.9rem">本月無支出記錄</p>'; return; }
-  el.innerHTML = expItems.map(item => `
-    <div class="breakdown-row">
-      <div class="breakdown-label">
-        <span>${item.category}</span><span>${fmt(item.amount)}</span>
-      </div>
-      <div class="bar-track">
-        <div class="bar-fill bar-expense" style="width:${(item.amount / max * 100).toFixed(1)}%"></div>
-      </div>
-    </div>`).join('');
+  renderCategoryBreakdown(items, 'expense', 'expense-breakdown', '本月無支出記錄');
+}
+
+function renderCategoryBreakdown(items, type, elId, emptyMsg) {
+  const filtered = items.filter(i => i.type === type);
+  const total = filtered.reduce((s, i) => s + i.amount, 0);
+  const max   = filtered.reduce((m, i) => Math.max(m, i.amount), 0) || 1;
+  const el    = document.getElementById(elId);
+  if (!el) return;
+  if (filtered.length === 0 || total === 0) {
+    el.innerHTML = `<p style="color:var(--muted);font-size:.9rem">${emptyMsg}</p>`;
+    return;
+  }
+  const barClass = type === 'expense' ? 'bar-expense' : 'bar-income';
+
+  el.innerHTML = filtered.map((item, idx) => {
+    const pctOfTotal = total > 0 ? (item.amount / total * 100) : 0;
+    const subs = (item.subcategories || [])
+      .filter(s => s.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+    const hasSubs = subs.length > 0;
+    const subHtml = subs.map(s => {
+      const subPct = item.amount > 0 ? (s.amount / item.amount * 100) : 0;
+      const label  = s.name || '（未指定子分類）';
+      return `
+        <div class="sub-breakdown-row">
+          <span class="sub-name">${escapeHtml(label)}</span>
+          <span class="sub-meta">${fmt(s.amount)} / ${subPct.toFixed(1)}%</span>
+        </div>`;
+    }).join('');
+
+    const toggle = hasSubs
+      ? `<button class="sub-toggle" data-target="${elId}-sub-${idx}" aria-expanded="false"
+                  title="展開子分類">
+           <span class="chevron">▸</span>
+           <span class="sub-toggle-label">${subs.length} 個子分類</span>
+         </button>`
+      : '';
+
+    return `
+      <div class="breakdown-row">
+        <div class="breakdown-label">
+          <span>${escapeHtml(item.category)}</span>
+          <span>${fmt(item.amount)} / ${pctOfTotal.toFixed(1)}%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill ${barClass}" style="width:${(item.amount / max * 100).toFixed(1)}%"></div>
+        </div>
+        ${toggle}
+        ${hasSubs ? `<div class="sub-breakdown" id="${elId}-sub-${idx}" hidden>${subHtml}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  // Wire up collapse toggles.
+  el.querySelectorAll('.sub-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = document.getElementById(btn.dataset.target);
+      if (!target) return;
+      const open = target.hidden;          // currently hidden → about to open
+      target.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      btn.classList.toggle('open', open);
+    });
+  });
 }
 
 function renderMemberBreakdown(items) {
@@ -212,19 +329,32 @@ function renderMemberBreakdown(items) {
 }
 
 document.getElementById('prev-month').addEventListener('click', () => {
-  const d = new Date(state.dashboardMonth + '-01');
-  d.setMonth(d.getMonth() - 1);
-  state.dashboardMonth = d.toISOString().slice(0, 7);
+  state.dashboardAnchor = shiftAnchor(state.dashboardPeriod, state.dashboardAnchor, -1);
   loadDashboard();
 });
 document.getElementById('next-month').addEventListener('click', () => {
-  const d = new Date(state.dashboardMonth + '-01');
-  d.setMonth(d.getMonth() + 1);
-  state.dashboardMonth = d.toISOString().slice(0, 7);
+  state.dashboardAnchor = shiftAnchor(state.dashboardPeriod, state.dashboardAnchor, +1);
   loadDashboard();
 });
 
+document.querySelectorAll('.period-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.dashboardPeriod = btn.dataset.period;
+    state.dashboardAnchor = defaultAnchor(state.dashboardPeriod);
+    loadDashboard();
+  });
+});
+
 // ── Transactions ──────────────────────────────────────────────────────────────
+
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 async function loadTransactions() {
   if (!state.config) return;
@@ -242,26 +372,167 @@ async function loadTransactions() {
   if (txns.length === 0) { tbody.innerHTML = ''; empty.style.display = 'block'; return; }
   empty.style.display = 'none';
 
-  tbody.innerHTML = txns.map(t => `
-    <tr>
-      <td>${t.date}</td>
-      <td>${t.member_name}</td>
-      <td><span class="badge badge-${t.type}">${t.type === 'income' ? '收入' : '支出'}</span></td>
-      <td>${t.category_name}</td>
-      <td class="amount-${t.type}">${t.type === 'income' ? '+' : '-'}${fmt(t.amount)}</td>
-      <td>${t.note || ''}</td>
-      <td><button class="btn-danger" data-id="${t.id}">刪除</button></td>
-    </tr>`).join('');
+  // Stash the loaded transactions on the tbody so cell editors can read them
+  // by id without round-tripping the DOM.
+  tbody._txns = {};
+  for (const t of txns) tbody._txns[t.id] = t;
 
-  tbody.querySelectorAll('.btn-danger').forEach(btn => {
+  tbody.innerHTML = txns.map(t => {
+    const sign  = t.type === 'income' ? '+' : '-';
+    const recur = t.is_recurring
+      ? '<span class="recur-badge" title="由週期性規則自動產生">🔁</span> '
+      : '';
+    const subDisplay = t.subcategory_name
+      ? escapeHtml(t.subcategory_name)
+      : '<span class="muted-placeholder">—</span>';
+    return `
+    <tr data-id="${t.id}">
+      <td class="cell editable" data-field="date"           title="點擊修改">${recur}${t.date}</td>
+      <td class="cell editable" data-field="member_id"      title="點擊修改">${escapeHtml(t.member_name)}</td>
+      <td class="cell editable" data-field="type"           title="點擊修改"><span class="badge badge-${t.type}">${t.type === 'income' ? '收入' : '支出'}</span></td>
+      <td class="cell editable" data-field="category_id"    title="點擊修改">${escapeHtml(t.category_name)}</td>
+      <td class="cell editable" data-field="subcategory_id" title="點擊修改 / 不選">${subDisplay}</td>
+      <td class="cell editable amount-${t.type}" data-field="amount" title="點擊修改">${sign}${fmt(t.amount)}</td>
+      <td class="cell editable note-cell" data-field="note" title="點擊修改">${escapeHtml(t.note || '')}</td>
+      <td><button class="btn-danger" data-action="delete">刪除</button></td>
+    </tr>`;
+  }).join('');
+
+  // Wire up delete + edit interactions.
+  tbody.querySelectorAll('button[data-action="delete"]').forEach(btn => {
     btn.addEventListener('click', async () => {
       if (!confirm('確定要刪除這筆記錄？')) return;
+      const id = btn.closest('tr').dataset.id;
       try {
-        await apiFetch('/api/transactions/' + btn.dataset.id, { method: 'DELETE' });
+        await apiFetch('/api/transactions/' + id, { method: 'DELETE' });
         loadTransactions();
       } catch (e) { alert(e.message); }
     });
   });
+  tbody.querySelectorAll('.cell.editable').forEach(td => {
+    td.addEventListener('click', () => enterCellEdit(td));
+  });
+}
+
+// ── Inline cell editor ────────────────────────────────────────────────────────
+
+function enterCellEdit(td) {
+  if (td.classList.contains('editing')) return;
+  const tr      = td.closest('tr');
+  const id      = parseInt(tr.dataset.id);
+  const field   = td.dataset.field;
+  const tbody   = tr.parentElement;
+  const txn     = tbody._txns[id];
+  if (!txn) return;
+
+  td.classList.add('editing');
+  const original = td.innerHTML;
+
+  let editorHtml = '';
+  if (field === 'date') {
+    editorHtml = `<input type="date" value="${txn.date}" />`;
+  } else if (field === 'member_id') {
+    editorHtml = `<select>${
+      state.members.map(m =>
+        `<option value="${m.id}" ${m.id === txn.member_id ? 'selected' : ''}>${escapeHtml(m.name)}</option>`
+      ).join('')
+    }</select>`;
+  } else if (field === 'type') {
+    editorHtml = `<select>
+      <option value="expense" ${txn.type === 'expense' ? 'selected' : ''}>支出</option>
+      <option value="income"  ${txn.type === 'income'  ? 'selected' : ''}>收入</option>
+    </select>`;
+  } else if (field === 'category_id') {
+    const cats = txn.type === 'expense' ? state.expenseCategories : state.incomeCategories;
+    editorHtml = `<select>${
+      cats.map(c =>
+        `<option value="${c.id}" ${c.id === txn.category_id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+      ).join('')
+    }</select>`;
+  } else if (field === 'subcategory_id') {
+    const subs = state.subcategories.filter(s => s.category_id === txn.category_id);
+    if (!subs.length) {
+      td.classList.remove('editing');
+      td.innerHTML = original;
+      alert('此分類尚無子分類，請先到「分類管理 → 子分類管理」新增。');
+      return;
+    }
+    editorHtml = `<select>
+      <option value="" ${!txn.subcategory_id ? 'selected' : ''}>-- 不選 --</option>
+      ${subs.map(s =>
+        `<option value="${s.id}" ${s.id === txn.subcategory_id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+      ).join('')}
+    </select>`;
+  } else if (field === 'amount') {
+    editorHtml = `<input type="number" min="1" step="1" value="${txn.amount}" />`;
+  } else if (field === 'note') {
+    editorHtml = `<input type="text" value="${escapeHtml(txn.note || '')}" />`;
+  } else {
+    td.classList.remove('editing'); return;
+  }
+
+  td.innerHTML = editorHtml;
+  const inp = td.querySelector('input, select');
+  inp.focus();
+  if (inp.select) try { inp.select(); } catch {}
+
+  let committed = false;
+
+  const restore = () => {
+    td.classList.remove('editing');
+    td.innerHTML = original;
+  };
+
+  const commit = async () => {
+    if (committed) return;
+    committed = true;
+
+    let raw = inp.value;
+    let value;
+    if (field === 'amount')                          value = parseFloat(raw);
+    else if (field === 'member_id' ||
+             field === 'category_id')                value = parseInt(raw);
+    else if (field === 'subcategory_id')             value = raw === '' ? null : parseInt(raw);
+    else                                              value = raw;
+
+    // No-op shortcut: same value as before.
+    const prev = txn[field];
+    const same =
+      value === prev ||
+      (field === 'amount' && +value === +txn.amount) ||
+      (field === 'subcategory_id' && (value || 0) === (prev || 0));
+    if (same) { restore(); return; }
+    if (field === 'amount' && (!value || value <= 0)) {
+      alert('金額必須大於 0'); restore(); return;
+    }
+    if (field === 'date' && !value) {
+      alert('日期不可為空'); restore(); return;
+    }
+
+    try {
+      await apiFetch('/api/transactions/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ [field]: value }),
+      });
+      // If the user changed type, the previously-chosen category might no
+      // longer match. Reload from the server to keep displayed values honest.
+      loadTransactions();
+    } catch (e) {
+      alert('儲存失敗：' + e.message);
+      restore();
+    }
+  };
+
+  inp.addEventListener('blur', commit);
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter')  { e.preventDefault(); inp.blur(); }
+    if (e.key === 'Escape') { committed = true; restore(); }
+  });
+  // For <select>, also commit on change (some browsers don't fire blur cleanly).
+  if (inp.tagName === 'SELECT') {
+    inp.addEventListener('change', () => inp.blur());
+  }
 }
 
 function refreshFilterMember() {
@@ -297,6 +568,17 @@ function updateCategoryDropdown() {
   const sel = document.getElementById('txn-category');
   sel.innerHTML = '<option value="">-- 選擇分類 --</option>' +
     cats.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+  updateSubcategoryDropdown();
+}
+
+function updateSubcategoryDropdown() {
+  const sel = document.getElementById('txn-subcategory');
+  if (!sel) return;
+  const catId = parseInt(document.getElementById('txn-category').value) || 0;
+  const subs = catId ? state.subcategories.filter(s => s.category_id === catId) : [];
+  sel.innerHTML = '<option value="">-- 不選 --</option>' +
+    subs.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+  sel.disabled = !catId;
 }
 
 document.querySelectorAll('.toggle-btn').forEach(btn => {
@@ -308,12 +590,146 @@ document.querySelectorAll('.toggle-btn').forEach(btn => {
   });
 });
 
+document.getElementById('txn-category').addEventListener('change', updateSubcategoryDropdown);
+
+// ── Calculator ────────────────────────────────────────────────────────────────
+// Simple state machine: keep `prev` (committed left operand), `op` (pending
+// binary op), and `display` (string the user is currently typing). On `=` we
+// fold prev/op/display into a single number and surface it to the amount field.
+
+const calc = {
+  prev: null,        // number | null
+  op:   null,        // '+' | '-' | '*' | '/' | null
+  display: '0',
+  justEvaluated: false,
+};
+
+const calcPanel    = document.getElementById('calc-panel');
+const calcExprEl   = document.getElementById('calc-expr');
+const calcValueEl  = document.getElementById('calc-value');
+const amountInput  = document.getElementById('txn-amount');
+
+function calcRender() {
+  calcValueEl.textContent = calc.display;
+  if (calc.prev !== null && calc.op) {
+    const sym = { '+':'+', '-':'−', '*':'×', '/':'÷' }[calc.op] || calc.op;
+    calcExprEl.textContent = `${calc.prev} ${sym}`;
+  } else {
+    calcExprEl.textContent = '';
+  }
+}
+
+function calcSyncAmount() {
+  const v = parseFloat(calc.display);
+  if (Number.isFinite(v) && v >= 0) amountInput.value = v;
+}
+
+function calcInputDigit(d) {
+  if (calc.justEvaluated) { calc.display = '0'; calc.justEvaluated = false; }
+  calc.display = calc.display === '0' ? d : calc.display + d;
+  calcRender(); calcSyncAmount();
+}
+function calcInputDot() {
+  if (calc.justEvaluated) { calc.display = '0'; calc.justEvaluated = false; }
+  if (!calc.display.includes('.')) calc.display += '.';
+  calcRender();
+}
+function calcBack() {
+  if (calc.justEvaluated) return calcClear();
+  calc.display = calc.display.length > 1 ? calc.display.slice(0, -1) : '0';
+  calcRender(); calcSyncAmount();
+}
+function calcClear() {
+  calc.prev = null; calc.op = null;
+  calc.display = '0'; calc.justEvaluated = false;
+  calcRender(); calcSyncAmount();
+}
+function calcApply(prev, op, cur) {
+  switch (op) {
+    case '+': return prev + cur;
+    case '-': return prev - cur;
+    case '*': return prev * cur;
+    case '/': return cur === 0 ? NaN : prev / cur;
+  }
+  return cur;
+}
+function calcOp(op) {
+  const cur = parseFloat(calc.display);
+  if (calc.prev === null) {
+    calc.prev = cur;
+  } else if (!calc.justEvaluated) {
+    const r = calcApply(calc.prev, calc.op, cur);
+    calc.prev = Number.isFinite(r) ? r : 0;
+    calc.display = String(calc.prev);
+  }
+  calc.op = op;
+  // Next digit press starts a fresh number, replacing the display.
+  calc.justEvaluated = true;
+  calcRender();
+}
+function calcEquals() {
+  if (calc.prev === null || calc.op === null) return;
+  const cur = parseFloat(calc.display);
+  const r = calcApply(calc.prev, calc.op, cur);
+  calc.display = Number.isFinite(r) ? String(r) : 'Error';
+  calc.prev = null; calc.op = null;
+  calc.justEvaluated = true;
+  calcRender(); calcSyncAmount();
+}
+
+// Hook up keypad clicks.
+document.querySelectorAll('#calc-panel .calc-key').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const action = btn.dataset.action;
+    if      (action === 'num')   calcInputDigit(btn.dataset.num);
+    else if (action === 'dot')   calcInputDot();
+    else if (action === 'op')    calcOp(btn.dataset.op);
+    else if (action === 'eq')    calcEquals();
+    else if (action === 'clear') calcClear();
+    else if (action === 'back')  calcBack();
+  });
+});
+
+// Show panel when user focuses the amount field; seed display from current value.
+amountInput.addEventListener('focus', () => {
+  calcPanel.style.display = 'block';
+  const cur = parseFloat(amountInput.value);
+  if (Number.isFinite(cur) && cur > 0) {
+    calc.display = String(cur);
+    calc.prev = null; calc.op = null; calc.justEvaluated = false;
+    calcRender();
+  }
+});
+// Mirror manual typing into the calculator state.
+amountInput.addEventListener('input', () => {
+  if (!amountInput.value) { calc.display = '0'; calc.justEvaluated = false; calcRender(); return; }
+  calc.display = amountInput.value;
+  calc.justEvaluated = false;
+  calcRender();
+});
+
+// Toggle recurring options visibility.
+const recurringChk      = document.getElementById('txn-recurring');
+const recurringPanel    = document.getElementById('recurring-options');
+const intervalSel       = document.getElementById('txn-interval');
+const dateLabelHint     = document.getElementById('date-label-hint');
+
+recurringChk.addEventListener('change', () => {
+  recurringPanel.style.display = recurringChk.checked ? 'block' : 'none';
+  dateLabelHint.textContent = recurringChk.checked ? '（起始日期）' : '（單筆記帳）';
+});
+
 document.getElementById('submit-txn').addEventListener('click', async () => {
-  const member_id   = parseInt(document.getElementById('txn-member').value);
-  const category_id = parseInt(document.getElementById('txn-category').value);
-  const amount      = parseFloat(document.getElementById('txn-amount').value);
-  const note        = document.getElementById('txn-note').value.trim();
-  const date        = document.getElementById('txn-date').value;
+  const memberSel      = document.getElementById('txn-member');
+  const categorySel    = document.getElementById('txn-category');
+  const subcategorySel = document.getElementById('txn-subcategory');
+  const member_id      = parseInt(memberSel.value);
+  const category_id    = parseInt(categorySel.value);
+  const subcategory_id = parseInt(subcategorySel.value) || 0;
+  const amount         = parseFloat(document.getElementById('txn-amount').value);
+  const note           = document.getElementById('txn-note').value.trim();
+  const date           = document.getElementById('txn-date').value;
+  const isRecurring    = recurringChk.checked;
 
   if (!member_id)              { showMsg('add-msg', '請選擇成員', true); return; }
   if (!category_id)            { showMsg('add-msg', '請選擇分類', true); return; }
@@ -321,14 +737,39 @@ document.getElementById('submit-txn').addEventListener('click', async () => {
   if (!date)                   { showMsg('add-msg', '請選擇日期', true); return; }
 
   try {
-    await apiFetch('/api/transactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ member_id, category_id, type: state.selectedType, amount, note, date }),
-    });
-    showMsg('add-msg', '新增成功！');
+    if (isRecurring) {
+      const frequency     = intervalSel.value;
+      const member_name   = memberSel.options[memberSel.selectedIndex].text;
+      const category_name = categorySel.options[categorySel.selectedIndex].text;
+      await apiFetch('/api/recurring', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          member_name, category_name,
+          type: state.selectedType, amount, note,
+          frequency,
+          start_date: date,
+        }),
+      });
+      showMsg('add-msg', '已建立週期性規則，將自動補上每次到期的記錄！');
+    } else {
+      await apiFetch('/api/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          member_id, category_id, subcategory_id,
+          type: state.selectedType, amount, note, date
+        }),
+      });
+      showMsg('add-msg', '新增成功！');
+    }
     document.getElementById('txn-amount').value = '';
     document.getElementById('txn-note').value   = '';
+    subcategorySel.value = '';
+    recurringChk.checked = false;
+    recurringPanel.style.display = 'none';
+    dateLabelHint.textContent = '（單筆記帳）';
+    calcClear();
   } catch (e) { showMsg('add-msg', e.message, true); }
 });
 
@@ -378,7 +819,67 @@ document.getElementById('add-member-btn').addEventListener('click', async () => 
 function renderCategories() {
   renderCatList('expense-cats', state.expenseCategories);
   renderCatList('income-cats',  state.incomeCategories);
+  renderSubcategoryManager();
 }
+
+function renderSubcategoryManager() {
+  const parentSel = document.getElementById('sub-cat-parent');
+  if (!parentSel) return;
+  const all = [...state.expenseCategories, ...state.incomeCategories];
+  const previous = parentSel.value;
+  parentSel.innerHTML = '<option value="">-- 選擇分類 --</option>' +
+    all.map(c => `<option value="${c.id}">${c.name}（${c.type === 'expense' ? '支出' : '收入'}）</option>`).join('');
+  if (previous && all.some(c => String(c.id) === previous)) parentSel.value = previous;
+  renderSubsForSelected();
+}
+
+function renderSubsForSelected() {
+  const catId = parseInt(document.getElementById('sub-cat-parent').value) || 0;
+  const el = document.getElementById('sub-list');
+  if (!catId) {
+    el.innerHTML = '<p style="color:var(--muted);font-size:.9rem">請先選擇分類</p>';
+    return;
+  }
+  const subs = state.subcategories.filter(s => s.category_id === catId);
+  if (!subs.length) {
+    el.innerHTML = '<p style="color:var(--muted);font-size:.9rem">此分類尚無子分類</p>';
+    return;
+  }
+  el.innerHTML = subs.map(s => `
+    <div class="tag"><span>${escapeHtml(s.name)}</span><button data-id="${s.id}" title="刪除">✕</button></div>
+  `).join('');
+  el.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm(`確定要刪除子分類「${btn.previousElementSibling.textContent}」？`)) return;
+      try {
+        await apiFetch('/api/subcategories/' + btn.dataset.id, { method: 'DELETE' });
+        await loadAll();
+        renderSubcategoryManager();
+      } catch (e) { showMsg('add-sub-msg', e.message, true); }
+    });
+  });
+}
+
+document.getElementById('sub-cat-parent').addEventListener('change', renderSubsForSelected);
+
+document.getElementById('add-sub-btn').addEventListener('click', async () => {
+  const catId = parseInt(document.getElementById('sub-cat-parent').value) || 0;
+  const name  = document.getElementById('new-sub-name').value.trim();
+  if (!catId) { showMsg('add-sub-msg', '請選擇分類', true); return; }
+  if (!name)  { showMsg('add-sub-msg', '請輸入子分類名稱', true); return; }
+  try {
+    await apiFetch('/api/subcategories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ category_id: catId, name }),
+    });
+    document.getElementById('new-sub-name').value = '';
+    showMsg('add-sub-msg', '已新增');
+    await loadAll();
+    renderSubcategoryManager();
+    updateSubcategoryDropdown();
+  } catch (e) { showMsg('add-sub-msg', e.message, true); }
+});
 
 function renderCatList(elId, cats) {
   const el = document.getElementById(elId);
@@ -418,14 +919,78 @@ document.getElementById('add-cat-btn').addEventListener('click', async () => {
   } catch (e) { showMsg('add-cat-msg', e.message, true); }
 });
 
+// ── Recurring view ────────────────────────────────────────────────────────────
+
+async function loadRecurring() {
+  if (!state.config) return;
+  state.recurring = await apiFetch('/api/recurring');
+  renderRecurring();
+}
+
+// Day-of-week (zh-TW) for the rule's anchor date.
+function startDayLabel(rule) {
+  if (!rule.start_date) return '';
+  const d = new Date(rule.start_date + 'T12:00:00');
+  return ['週日','週一','週二','週三','週四','週五','週六'][d.getDay()];
+}
+
+function intervalLabel(rule) {
+  switch (rule.frequency) {
+    case 'weekly':  return `每週 ${startDayLabel(rule)}`;
+    case 'monthly': {
+      const day = parseInt((rule.start_date || '').slice(8, 10)) || 1;
+      return `每月 ${day} 日`;
+    }
+    case 'yearly':  return '每年同日';
+    default:        return rule.frequency;
+  }
+}
+
+function renderRecurring() {
+  const el = document.getElementById('recurring-list');
+  if (!state.recurring.length) {
+    el.innerHTML = '<div class="empty-state">尚未建立任何週期性記帳規則。<br>'
+      + '到「新增記帳」勾選「設為週期性」即可建立。</div>';
+    return;
+  }
+  el.innerHTML = state.recurring.map(r => `
+    <div class="recurring-row">
+      <div>
+        <div>
+          <span class="badge badge-${r.type}">${r.type === 'income' ? '收入' : '支出'}</span>
+          <strong>${r.category_name}</strong> · ${r.member_name} · ${fmt(r.amount)}
+        </div>
+        <div class="recurring-meta">
+          ${intervalLabel(r)}　起始：${r.start_date}　最後處理月份：${r.last_processed_month || '尚未執行'}
+          ${r.note ? `　備註：${r.note}` : ''}
+        </div>
+      </div>
+      <button class="btn-danger" data-id="${r.id}">刪除</button>
+    </div>`).join('');
+
+  el.querySelectorAll('.btn-danger').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('刪除此規則（不會影響已產生的交易）？')) return;
+      try {
+        await apiFetch('/api/recurring/' + btn.dataset.id, { method: 'DELETE' });
+        loadRecurring();
+      } catch (e) { alert(e.message); }
+    });
+  });
+}
+
 // ── Settings view ─────────────────────────────────────────────────────────────
 
 async function loadSettingsView() {
   // Current config info
   const info = document.getElementById('current-config-info');
-  info.textContent = state.config
-    ? `${state.config.name}（家庭：${state.config.family_name}）`
-    : '尚未載入設定檔';
+  if (state.config) {
+    info.innerHTML =
+      `<div><strong>${state.config.name}</strong>（家庭：${state.config.family_name}）</div>` +
+      `<div class="hint" style="margin-top:4px;word-break:break-all">${state.config.path || ''}</div>`;
+  } else {
+    info.textContent = '尚未載入設定檔';
+  }
 
   // Available configs dropdown
   try {
@@ -465,22 +1030,86 @@ document.getElementById('load-config-btn').addEventListener('click', async () =>
 
 document.getElementById('create-config-btn').addEventListener('click', async () => {
   const name = document.getElementById('new-config-name').value.trim();
-  if (!name) { showMsg('create-config-msg', '請輸入名稱', true); return; }
+  const path = document.getElementById('new-config-path').value.trim();
+  if (!name && !path) { showMsg('create-config-msg', '請輸入名稱或路徑', true); return; }
   try {
     await apiFetch('/api/config/new', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ name }),
+      body:    JSON.stringify({ name, path }),
     });
     document.getElementById('new-config-name').value = '';
+    document.getElementById('new-config-path').value = '';
     showMsg('create-config-msg', '已建立並載入');
     await initAfterConfigChange();
   } catch (e) { showMsg('create-config-msg', e.message, true); }
 });
 
+document.getElementById('browse-new-config-btn').addEventListener('click', async () => {
+  try {
+    const initial = document.getElementById('new-config-path').value || '';
+    const { path } = await apiFetch('/api/dialog/folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ title: '選擇設定檔儲存位置', initial }),
+    });
+    if (path) document.getElementById('new-config-path').value = path;
+  } catch (e) { showMsg('create-config-msg', e.message, true); }
+});
+
+// Browse buttons (call backend native dialogs).
+document.getElementById('browse-config-btn').addEventListener('click', async () => {
+  try {
+    const { path } = await apiFetch('/api/dialog/file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ title: '選擇設定檔 (.json)',
+                                filter_desc: 'JSON 設定檔', filter_glob: '*.json' }),
+    });
+    if (!path) return;
+    await apiFetch('/api/config/load_path', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ path }),
+    });
+    showMsg('load-config-msg', '已載入：' + path);
+    await initAfterConfigChange();
+  } catch (e) { showMsg('load-config-msg', e.message, true); }
+});
+
+document.getElementById('browse-excel-btn').addEventListener('click', async () => {
+  try {
+    const initial = document.getElementById('edit-excel-path').value || '';
+    const { path } = await apiFetch('/api/dialog/folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ title: '選擇 Excel 匯出資料夾', initial }),
+    });
+    if (path) document.getElementById('edit-excel-path').value = path;
+  } catch (e) { showMsg('save-settings-msg', e.message, true); }
+});
+
+document.getElementById('import-existing-btn').addEventListener('click', async () => {
+  if (!confirm('將遞迴掃描 Excel 路徑下所有 .xlsx 檔案並匯入交易，繼續？')) return;
+  try {
+    const r = await apiFetch('/api/import-existing', { method: 'POST' });
+    if (r.imported > 0) {
+      showMsg('import-existing-msg', `已匯入 ${r.imported} 筆交易（共掃描 ${r.scanned_files} 個 xlsx 檔）`);
+    } else if (r.scanned_files === 0) {
+      showMsg('import-existing-msg', '路徑下找不到任何 .xlsx 檔案，請確認路徑是否正確。', true);
+    } else {
+      showMsg('import-existing-msg',
+        `掃到 ${r.scanned_files} 個 xlsx 但無法解析出交易（檔案需是本系統匯出的格式：sheet1 的欄位為 日期/成員/類型/分類/金額/備註）。`,
+        true);
+    }
+    await loadAll();
+  } catch (e) { showMsg('import-existing-msg', e.message, true); }
+});
+
 document.getElementById('save-settings-btn').addEventListener('click', async () => {
   const family_name = document.getElementById('edit-family-name').value.trim();
   const excel_path  = document.getElementById('edit-excel-path').value.trim();
+  const pathWasEmpty = !state.config?.excel_path;
   try {
     await apiFetch('/api/config', {
       method: 'PATCH',
@@ -493,6 +1122,29 @@ document.getElementById('save-settings-btn').addEventListener('click', async () 
     }
     showMsg('save-settings-msg', '已儲存');
     updateConfigUiState();
+
+    // First time setting excel_path: if existing xlsx files are found and the
+    // DB has no transactions yet, offer to auto-import.
+    if (pathWasEmpty && excel_path) {
+      try {
+        const [files, txns] = await Promise.all([
+          apiFetch('/api/excel/files'),
+          apiFetch('/api/transactions'),
+        ]);
+        if (files.length > 0 && txns.length === 0
+            && confirm(`偵測到匯出路徑下已有 ${files.length} 個 Excel 檔案，是否將其中的交易自動匯入？`)) {
+          const r = await apiFetch('/api/import-existing', { method: 'POST' });
+          if (r.imported > 0) {
+            showMsg('save-settings-msg', `已自動匯入 ${r.imported} 筆交易`);
+          } else {
+            showMsg('save-settings-msg',
+              `掃到 ${r.scanned_files} 個 xlsx 但無法解析。請至「設定 → 從現有 Excel 匯入」查看說明。`,
+              true);
+          }
+          await loadAll();
+        }
+      } catch {}
+    }
   } catch (e) { showMsg('save-settings-msg', e.message, true); }
 });
 

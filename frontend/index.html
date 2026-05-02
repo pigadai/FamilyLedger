@@ -19,6 +19,7 @@
       <button class="nav-btn active" data-view="dashboard">📊 總覽</button>
       <button class="nav-btn" data-view="add">➕ 新增記帳</button>
       <button class="nav-btn" data-view="transactions">📋 交易記錄</button>
+      <button class="nav-btn" data-view="recurring">🔁 週期性記帳</button>
       <button class="nav-btn" data-view="members">👥 成員管理</button>
       <button class="nav-btn" data-view="categories">🏷️ 分類管理</button>
       <button class="nav-btn" data-view="settings">⚙️ 設定</button>
@@ -30,11 +31,18 @@
     <!-- Dashboard -->
     <section id="view-dashboard" class="view active">
       <div class="view-header">
-        <h1>月份總覽</h1>
-        <div class="month-nav">
-          <button id="prev-month">&#8249;</button>
-          <span id="current-month-label"></span>
-          <button id="next-month">&#8250;</button>
+        <h1 id="dashboard-title">月份總覽</h1>
+        <div class="period-controls">
+          <div class="period-toggle">
+            <button class="period-btn"          data-period="week">週</button>
+            <button class="period-btn active"   data-period="month">月</button>
+            <button class="period-btn"          data-period="year">年</button>
+          </div>
+          <div class="month-nav">
+            <button id="prev-month">&#8249;</button>
+            <span id="current-month-label"></span>
+            <button id="next-month">&#8250;</button>
+          </div>
         </div>
       </div>
       <div class="cards">
@@ -66,13 +74,14 @@
     <!-- Add Transaction -->
     <section id="view-add" class="view">
       <div class="view-header"><h1>新增記帳</h1></div>
+      <div class="add-layout">
       <div class="form-card">
         <div class="type-toggle">
           <button class="toggle-btn active" data-type="expense">支出</button>
           <button class="toggle-btn" data-type="income">收入</button>
         </div>
         <div class="form-group">
-          <label>日期</label>
+          <label>日期 <span class="hint-inline" id="date-label-hint">（單筆記帳）</span></label>
           <input type="date" id="txn-date"/>
         </div>
         <div class="form-group">
@@ -84,6 +93,10 @@
           <select id="txn-category"><option value="">-- 選擇分類 --</option></select>
         </div>
         <div class="form-group">
+          <label>子分類 <span class="hint-inline">（選填）</span></label>
+          <select id="txn-subcategory"><option value="">-- 不選 --</option></select>
+        </div>
+        <div class="form-group">
           <label>金額</label>
           <input type="number" id="txn-amount" placeholder="0" min="1"/>
         </div>
@@ -91,9 +104,71 @@
           <label>備註</label>
           <input type="text" id="txn-note" placeholder="（選填）"/>
         </div>
+
+        <div class="form-group recurring-group">
+          <label class="switch-label">
+            <input type="checkbox" id="txn-recurring"/>
+            <span>設為週期性</span>
+          </label>
+        </div>
+        <div id="recurring-options" class="recurring-options" style="display:none">
+          <div class="form-group">
+            <label>週期</label>
+            <select id="txn-interval">
+              <option value="weekly">每週 (Weekly)</option>
+              <option value="monthly" selected>每月 (Monthly)</option>
+              <option value="yearly">每年 (Yearly)</option>
+            </select>
+          </div>
+          <small class="hint">
+            日期欄位表示「起始日期」，系統會依設定自動補上每次到期的記錄：<br>
+            • 每週 → 將「本月所有與起始日期相同星期幾」全部補上，下月首筆消費時自動補次月。<br>
+            • 每月 → 紀錄起始日期的「日」，下個月首筆消費時自動補當月。<br>
+            • 每年 → 在起始月份的同一日補一筆。
+          </small>
+        </div>
+
         <button class="btn-primary btn-full" id="submit-txn">新增</button>
         <div id="add-msg" class="msg"></div>
       </div>
+
+      <div id="calc-panel" class="calc-panel" style="display:none">
+        <div class="calc-display">
+          <div class="calc-expr"  id="calc-expr"></div>
+          <div class="calc-value" id="calc-value">0</div>
+        </div>
+        <div class="calc-keys">
+          <button class="calc-key calc-fn"  data-action="clear">C</button>
+          <button class="calc-key calc-fn"  data-action="back">⌫</button>
+          <button class="calc-key calc-op"  data-action="op" data-op="/">÷</button>
+          <button class="calc-key calc-op"  data-action="op" data-op="*">×</button>
+
+          <button class="calc-key" data-action="num" data-num="7">7</button>
+          <button class="calc-key" data-action="num" data-num="8">8</button>
+          <button class="calc-key" data-action="num" data-num="9">9</button>
+          <button class="calc-key calc-op"  data-action="op" data-op="-">−</button>
+
+          <button class="calc-key" data-action="num" data-num="4">4</button>
+          <button class="calc-key" data-action="num" data-num="5">5</button>
+          <button class="calc-key" data-action="num" data-num="6">6</button>
+          <button class="calc-key calc-op"  data-action="op" data-op="+">+</button>
+
+          <button class="calc-key" data-action="num" data-num="1">1</button>
+          <button class="calc-key" data-action="num" data-num="2">2</button>
+          <button class="calc-key" data-action="num" data-num="3">3</button>
+          <button class="calc-key calc-eq"  data-action="eq" rowspan="2">=</button>
+
+          <button class="calc-key calc-zero" data-action="num" data-num="0">0</button>
+          <button class="calc-key" data-action="dot">.</button>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- Recurring management -->
+    <section id="view-recurring" class="view">
+      <div class="view-header"><h1>週期性記帳管理</h1></div>
+      <div id="recurring-list"></div>
     </section>
 
     <!-- Transactions -->
@@ -115,7 +190,7 @@
         <thead>
           <tr>
             <th>日期</th><th>成員</th><th>類型</th>
-            <th>分類</th><th>金額</th><th>備註</th><th></th>
+            <th>分類</th><th>子分類</th><th>金額</th><th>備註</th><th></th>
           </tr>
         </thead>
         <tbody id="txn-tbody"></tbody>
@@ -150,16 +225,30 @@
         <div class="form-group inline">
           <select id="config-select"></select>
           <button class="btn-primary" id="load-config-btn">開啟</button>
+          <button class="btn-outline"  id="browse-config-btn">瀏覽…</button>
         </div>
+        <small class="hint">下拉選單列出 data/configs/ 的設定檔；按「瀏覽」可選擇任意路徑。</small>
         <div id="load-config-msg" class="msg"></div>
       </div>
 
       <div class="form-card">
         <h2 class="card-title">新增設定檔</h2>
-        <div class="form-group inline">
-          <input type="text" id="new-config-name" placeholder="設定檔名稱（例如：smith_family）"/>
-          <button class="btn-primary" id="create-config-btn">建立</button>
+        <div class="form-group">
+          <label>設定檔名稱（支援繁體中文）</label>
+          <input type="text" id="new-config-name" placeholder="例如 我家 / smith_family"/>
         </div>
+        <div class="form-group">
+          <label>儲存路徑（選填）</label>
+          <div class="form-group inline">
+            <input type="text" id="new-config-path"
+                   placeholder="留空 = data/configs/；可貼上路徑或按瀏覽"/>
+            <button class="btn-outline" id="browse-new-config-btn">瀏覽…</button>
+          </div>
+          <small class="hint">
+            可貼入完整檔案路徑（含 .json）或資料夾路徑；若是資料夾會自動以上方名稱建檔。
+          </small>
+        </div>
+        <button class="btn-primary" id="create-config-btn">建立</button>
         <div id="create-config-msg" class="msg"></div>
       </div>
 
@@ -171,12 +260,22 @@
         </div>
         <div class="form-group">
           <label>Excel 匯出路徑</label>
-          <input type="text" id="edit-excel-path"
-                 placeholder="例如 D:\Documents\FamilyLedger"/>
-          <small class="hint">每月匯出時，xlsx 也會額外存放到這個資料夾</small>
+          <div class="form-group inline">
+            <input type="text" id="edit-excel-path"
+                   placeholder="例如 D:\Documents\FamilyLedger"/>
+            <button class="btn-outline" id="browse-excel-btn">瀏覽…</button>
+          </div>
+          <small class="hint">每月匯出與即時寫入都會放在這個資料夾下，依年份分子資料夾。</small>
         </div>
         <button class="btn-primary" id="save-settings-btn">儲存設定</button>
         <div id="save-settings-msg" class="msg"></div>
+      </div>
+
+      <div class="form-card" id="import-existing-card">
+        <h2 class="card-title">從現有 Excel 匯入</h2>
+        <p class="hint">若目前 Excel 路徑已有歷史檔案，可以將其中的交易匯入此家庭。</p>
+        <button class="btn-outline" id="import-existing-btn">掃描並匯入</button>
+        <div id="import-existing-msg" class="msg"></div>
       </div>
     </section>
 
@@ -203,6 +302,17 @@
           <h2>收入分類</h2>
           <div id="income-cats" class="tag-list"></div>
         </div>
+      </div>
+
+      <div class="form-card" style="margin-top:20px">
+        <h2 class="card-title">子分類管理</h2>
+        <div class="form-group inline">
+          <select id="sub-cat-parent"><option value="">-- 選擇分類 --</option></select>
+          <input type="text" id="new-sub-name" placeholder="子分類名稱"/>
+          <button class="btn-primary" id="add-sub-btn">新增子分類</button>
+        </div>
+        <div id="add-sub-msg" class="msg"></div>
+        <div id="sub-list" class="tag-list" style="margin-top:14px"></div>
       </div>
     </section>
   </main>
